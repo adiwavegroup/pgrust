@@ -98,18 +98,19 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
     if [ "$TARGETARCH" = "$BUILDARCH" ]; then /out/bin/postgres --version; ldd /out/bin/postgres; fi
 
 ############################
+# Match the advertised server major. pg_dumpall invokes pg_dump alongside it.
+FROM postgres:18-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1 AS clients
 FROM debian:${DEBIAN_VERSION}-slim AS runtime
-# libre2-11 pulls the abseil shared libs re2 links against. gosu drops root like the
-# official image. postgresql-client-17 is installed only for pg_isready (version-agnostic
-# readiness check, used by Kubernetes probes); psql on PATH is pgrust's own.
+COPY --from=clients /usr/lib/postgresql/18/bin/pg_dump /usr/lib/postgresql/18/bin/pg_dumpall /usr/lib/postgresql/18/bin/pg_restore /usr/lib/postgresql/18/bin/pg_isready /usr/local/bin/
+COPY --from=clients /usr/lib/*/libpq.so.5.* /usr/local/lib/
 RUN set -eux; \
     groupadd -r -g 999 postgres; \
     useradd -r -u 999 -g postgres -d /var/lib/postgresql -s /bin/bash postgres; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        libre2-11 libstdc++6 tzdata gosu ca-certificates postgresql-client-17; \
+        libre2-11 libstdc++6 tzdata gosu ca-certificates libldap2 libgssapi-krb5-2 liblz4-1 libzstd1 libssl3t64 zlib1g; \
     rm -rf /var/lib/apt/lists/*; \
-    ln -s /usr/lib/postgresql/17/bin/pg_isready /usr/local/bin/pg_isready; \
+    ldconfig; \
     mkdir -p /var/lib/postgresql/data /var/run/postgresql /docker-entrypoint-initdb.d; \
     chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql; \
     chmod 3777 /var/run/postgresql
