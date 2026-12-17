@@ -1,0 +1,93 @@
+# Build the Debian trixie pgrust image for linux/amd64 on a GitHub Ubuntu runner
+# and publish it to the Adiwave Docker Registry.
+#
+# Required GitHub Actions secrets, matching Vera and reversecurity:
+#   REGISTRY_HOST
+#   REGISTRY_USERNAME
+#   REGISTRY_PASSWORD
+#
+# Published tags:
+#   sha-<short>  every run
+#   latest      pushes to main
+#   <git tag>   pushes of tags v*
+name: pgrust Adiwave registry image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: cargo profile (release | dist | fast-profile)
+        default: release
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgrust-adiwave-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROFILE: ${{ inputs.profile || 'release' }}
+  IMAGE: ${{ secrets.REGISTRY_HOST }}/adiwavegroup/pgrust
+
+jobs:
+  build-and-push:
+    name: build and publish linux/amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Hosted runners ship ~14 GB free; the cargo build cache alone needs ~10 GB.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          docker system prune -af >/dev/null || true
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Validate registry configuration and architecture
+        env:
+          REGISTRY_HOST: ${{ secrets.REGISTRY_HOST }}
+        run: |
+          set -euo pipefail
+          [[ "$REGISTRY_HOST" == registry.adiwave.com ]] || {
+            echo "::error::Configure REGISTRY_HOST as registry.adiwave.com"
+            exit 1
+          }
+          [[ "$(uname -m)" == x86_64 ]] || {
+            echo "::error::This build requires an x86_64 GitHub runner"
+            exit 1
+          }
+
+      - name: Log in to Adiwave registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ secrets.REGISTRY_HOST }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build and push image tags
+        env:
+          GH_REF: ${{ github.ref }}
+          GH_REF_TYPE: ${{ github.ref_type }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          tags=(--tag "sha-${GH_SHA::7}")
+          [ "$GH_REF" = refs/heads/main ] && tags+=(--tag latest)
+          [ "$GH_REF_TYPE" = tag ] && tags+=(--tag "$GH_REF_NAME")
+          docker/build-pgrust-docker.sh \
+            --platforms amd64 \
+            --image "$IMAGE" \
+            "${tags[@]}" \
+            --profile "$PROFILE" \
+            --cache-ref "$IMAGE:buildcache-amd64" \
+            --push
