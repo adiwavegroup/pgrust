@@ -92,7 +92,6 @@ jobs:
             --image "$IMAGE" \
             --tag "sha-${GITHUB_SHA::7}-${{ matrix.arch }}" \
             --profile "$PROFILE" \
-            --cache-ref "$IMAGE:buildcache-${{ matrix.arch }}" \
             --push
 
   merge:
