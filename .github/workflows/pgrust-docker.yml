@@ -1,5 +1,5 @@
 # Build and publish the pgrust Debian-slim image (docker/pgrust/Dockerfile) for
-# linux/amd64 and linux/arm64 to GHCR, via docker/build-pgrust-docker.sh.
+# linux/amd64 and linux/arm64 to our own registry (never ghcr.io), via docker/build-pgrust-docker.sh.
 #
 # One job per arch on a native runner (a Rust release build under QEMU is many
 # times slower), then a fan-in job stitches both into multi-arch tags.
@@ -10,7 +10,9 @@
 #   Setting PGRUST_RUNNER_ARM64 to an x86_64 runner (e.g. ubuntu-26.04) builds
 #   arm64 under QEMU instead: it works, but expect a much longer job.
 #
-# Tags pushed to ghcr.io/<owner>/pgrust:
+# Required secrets: REGISTRY_HOST (registry.adiwave.com), REGISTRY_USERNAME, REGISTRY_PASSWORD.
+#
+# Tags pushed to registry.adiwave.com/adiwavegroup/pgrust:
 #   sha-<short>            every run
 #   latest                 pushes to main
 #   <git tag>              pushes of tags v*
@@ -29,7 +31,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: pgrust-docker-${{ github.ref }}
@@ -37,6 +38,7 @@ concurrency:
 
 env:
   PROFILE: ${{ inputs.profile || 'release' }}
+  IMAGE: ${{ secrets.REGISTRY_HOST }}/adiwavegroup/pgrust
 
 jobs:
   build:
@@ -63,8 +65,14 @@ jobs:
           docker system prune -af >/dev/null || true
           df -h /
 
-      - name: Image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pgrust" >> "$GITHUB_ENV"
+      - name: Only our own registry
+        env:
+          REGISTRY_HOST: ${{ secrets.REGISTRY_HOST }}
+        run: |
+          [[ "$REGISTRY_HOST" == registry.adiwave.com ]] || {
+            echo "::error::Configure REGISTRY_HOST as registry.adiwave.com"
+            exit 1
+          }
 
       # Only used when this runner's arch differs from matrix.arch.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -73,9 +81,9 @@ jobs:
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ secrets.REGISTRY_HOST }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
 
       - name: Build and push ${{ matrix.arch }}
         run: |
@@ -100,13 +108,12 @@ jobs:
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ secrets.REGISTRY_HOST }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
 
       - name: Create multi-arch manifest
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pgrust"
           sha="sha-${GITHUB_SHA::7}"
           tags=(--tag "$sha")
           [ "$GITHUB_REF" = refs/heads/main ] && tags+=(--tag latest)
